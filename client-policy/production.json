@@ -39,6 +39,16 @@
       "sequence": 12,
       "source_commit": "211a383a9ffa0adca15f430f8fa96d6c2f4ae43c",
       "tag": "v0.2.6"
+    },
+    {
+      "allow_cached_keys": false,
+      "allow_dynamic_platform": true,
+      "allow_smt": true,
+      "image_release_sha256": "c9793c9efd48ac4ee92a7887c5b54a01a065532b92b38290d1ca0b6d60079628",
+      "release_sha256": "674e6c77ee8ec6cdac6ee713c13e9c43351213fd034f3e8473da95e3b9fcb280",
+      "sequence": 13,
+      "source_commit": "cb16afd3dfc0dd4cc86ca21e53e8a8ccb954dedc",
+      "tag": "v0.2.7"
     }
   ],
   "endpoint": "wss://api.azellabs.io/v1/session",
