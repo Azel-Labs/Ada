@@ -58,6 +58,10 @@ pub(crate) enum Event {
 pub(crate) type EventStream = Pin<Box<dyn Stream<Item = anyhow::Result<Event>> + Send>>;
 
 pub(crate) fn decode(response: StreamResponse) -> anyhow::Result<EventStream> {
+    decode_round(response, false)
+}
+
+pub(crate) fn decode_round(response: StreamResponse, tools: bool) -> anyhow::Result<EventStream> {
     ensure!(
         (200..300).contains(&response.status_code),
         "inference rejected"
@@ -115,7 +119,7 @@ pub(crate) fn decode(response: StreamResponse) -> anyhow::Result<EventStream> {
                     searches.insert(id.to_owned());
                 }
                 if let Some(reason) = choice.get("finish_reason").filter(|v| !v.is_null()) {
-                    require(matches!(reason.as_str(), Some("stop" | "length" | "content_filter")), "unsupported inference finish reason")?;
+                    require(matches!(reason.as_str(), Some("stop" | "length" | "content_filter")) || (tools && reason.as_str() == Some("tool_calls")), "unsupported inference finish reason")?;
                     finished = true;
                 }
                 yield Event::Chunk(value);

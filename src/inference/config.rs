@@ -12,6 +12,7 @@ pub struct UsageQueueConfig {
 
 #[derive(Debug, Clone)]
 pub struct Config {
+    pub brave_search_api_key: Option<SecretString>,
     pub database_url: SecretString,
     pub database_max_connections: u32,
     pub cache_namespace_key: SecretString,
@@ -66,6 +67,10 @@ impl Config {
             );
         }
         Ok(Self {
+            brave_search_api_key: env::var("BRAVE_SEARCH_API_KEY")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(Into::into),
             database_url: database.into(),
             database_max_connections,
             cache_namespace_key,

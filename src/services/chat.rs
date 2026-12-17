@@ -24,6 +24,7 @@ pub(crate) const TITLE_PROMPT: &str = "Generate a concise title for this chat fr
 pub struct ChatService {
     pub(crate) identity: Arc<Service>,
     pub(crate) config: Config,
+    pub(crate) tools: crate::inference::tools::Runtime,
     db: PgPool,
     limiter: InferenceRequestRateLimiter,
     slots: Arc<Semaphore>,
@@ -44,6 +45,7 @@ impl ChatService {
     pub fn new(identity: Arc<Service>, config: Config, db: PgPool) -> anyhow::Result<Self> {
         let usage = UsageDispatcher::start(&config.usage_queue)?;
         Ok(Self {
+            tools: crate::inference::tools::Runtime::new(config.brave_search_api_key.as_ref())?,
             identity,
             db,
             slots: Arc::new(Semaphore::new(config.max_concurrency)),

@@ -16,6 +16,8 @@ pub(crate) struct ChatRequest {
     #[serde(default)]
     pub(crate) web_search: bool,
     #[serde(default)]
+    pub(crate) tool_protocol: Option<super::tools::Protocol>,
+    #[serde(default)]
     pub(crate) personalization: Option<Personalization>,
 }
 
@@ -85,7 +87,7 @@ impl ChatRequest {
         }
         body["reasoning_effort"] =
             serde_json::to_value(self.reasoning_effort).map_err(|_| ApiError::Unavailable)?;
-        if self.web_search {
+        if self.web_search && self.tool_protocol.is_none() {
             body["tools"] = serde_json::json!([{ "type": "web_context_search" }]);
         }
         Ok(())

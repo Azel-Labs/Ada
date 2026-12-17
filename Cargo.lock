@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "ada-proxy"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "aci-protocol",
  "anyhow",

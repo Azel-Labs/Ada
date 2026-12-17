@@ -208,3 +208,9 @@ pub(crate) struct PendingReceipt {
     proof: CompletionProof,
     keyset_not_after: u64,
 }
+
+impl PendingReceipt {
+    pub(crate) fn completion_proof(&self) -> CompletionProof {
+        self.proof.clone()
+    }
+}

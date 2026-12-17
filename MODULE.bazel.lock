@@ -3260,8 +3260,8 @@
         "bzlTransitiveDigest": "r9+Mc5F2Do2kIyRp48TkY7Gmkr3pN6LTrL1/J9n0/es=",
         "usagesDigest": "gdEfUjxtHLBH/tr0jWUr/2DNx3loTlyK7aIiv/ChL9Q=",
         "recordedFileInputs": {
-          "@@//Cargo.lock": "135570ad613d71ad2c6ec4347b94ae0c998e2741f3c55edab960b98a217a27e0",
-          "@@//Cargo.toml": "1c561b0e661930681a38e2afbcb9713f34b2c76c8e93ba734abfce47b9e49401"
+          "@@//Cargo.lock": "447e13c6eef9ad0f698be9cd1cdfe5ff09ab965f6de78eb0edfcac865d8f4370",
+          "@@//Cargo.toml": "447fdde8645da24b60a9bc9951d699d3db04424289df88a02842e399353524d8"
         },
         "recordedDirentsInputs": {},
         "envVariables": {

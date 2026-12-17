@@ -4,6 +4,7 @@ pub(crate) mod error;
 pub(crate) mod rate_limit;
 pub(crate) mod request;
 pub(crate) mod stream;
+pub(crate) mod tools;
 pub mod upstream;
 pub(crate) mod usage;
 pub(crate) use stream::UsageMetrics;
