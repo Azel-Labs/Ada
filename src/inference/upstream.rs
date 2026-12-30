@@ -3,9 +3,10 @@ use anyhow::{Context, Result, ensure};
 use eventsource_stream::Eventsource;
 use futures_util::{Stream, StreamExt};
 use nearai_inference_sdk::{
-    AttestationVerificationResult, DeploymentProvenanceStatus, GatewayTlsBinding,
-    GatewayVerificationOptions, GpuEvidenceRequirement, InferenceClient, InferenceClientOptions,
-    InferenceError, ModelAttestationPolicy, ModelVerificationOptions, SigningAlgo, SigningIdentity,
+    AttestationPolicy, AttestationVerificationResult, CompletionSignatureKind,
+    DeploymentProvenanceStatus, GatewayTlsBinding, GatewayVerificationOptions,
+    GpuEvidenceRequirement, InferenceClient, InferenceClientOptions, InferenceError,
+    ModelAttestationPolicy, ModelVerificationOptions, SigningAlgo, TcbStatus,
     VerifiedCompletionAttestation, VerifiedCompletionResult,
 };
 use serde_json::Value;
@@ -20,6 +21,8 @@ pub(crate) mod proof;
 mod provenance;
 pub(crate) use proof::VerifiedInference;
 
+// Preserve Ada's existing policy across changes to the SDK defaults.
+const ACCEPTED_TCB: [TcbStatus; 2] = [TcbStatus::UpToDate, TcbStatus::OutOfDate];
 const MAX_BODY: usize = 64 * 1024 * 1024;
 const PREFLIGHT_TIMEOUT: Duration = Duration::from_mins(2);
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -56,16 +59,19 @@ fn client_options(origin: &str, credential: String) -> Result<InferenceClientOpt
         base_url: origin.to_owned(),
         e2ee: true,
         signing_algo: SigningAlgo::Ed25519,
+        deployment_policy: Some(Arc::new(provenance::ModelPublisher)),
         gateway_verification: GatewayVerificationOptions {
+            policy: Some(AttestationPolicy {
+                accepted_tcb_statuses: Some(ACCEPTED_TCB.to_vec()),
+            }),
             deployment: Some(Arc::new(provenance::ApprovedDeployment::gateway())),
             include_spki_fingerprint: true,
             ..Default::default()
         },
         model_verification: ModelVerificationOptions {
-            deployment: Some(Arc::new(provenance::ApprovedDeployment::model())),
             policy: Some(ModelAttestationPolicy {
                 gpu_evidence: GpuEvidenceRequirement::Required,
-                ..Default::default()
+                accepted_tcb_statuses: Some(ACCEPTED_TCB.to_vec()),
             }),
             ..Default::default()
         },
@@ -73,9 +79,6 @@ fn client_options(origin: &str, credential: String) -> Result<InferenceClientOpt
         // to send() for that one request; no evidence is reused across requests.
         attestation_cache_ttl: PREFLIGHT_TIMEOUT,
         response_cache_ttl: Duration::from_mins(2),
-        max_response_bytes: MAX_BODY,
-        max_receipt_cache_bytes: 256 * 1024 * 1024,
-        max_cache_entries: 128,
         ..Default::default()
     })
 }
@@ -115,10 +118,18 @@ impl InferenceBackend {
         // Nonces are generated after this point. Bound their age at dispatch
         // with a monotonic clock, rather than a timestamp supplied by the peer.
         let preflight_started = Instant::now();
-        let attestation = tokio::time::timeout(PREFLIGHT_TIMEOUT, client.verify(&model))
-            .await
-            .context("NEAR attestation deadline exceeded")?
-            .map_err(sdk_error)?;
+        // Retry transient collateral retrieval once, only before sending user data.
+        let attestation = tokio::time::timeout(PREFLIGHT_TIMEOUT, async {
+            match client.verify(&model).await {
+                Err(InferenceError::Verification(
+                    nearai_inference_sdk::VerificationError::QuoteCollateralUnavailable,
+                )) => client.verify(&model).await,
+                result => result,
+            }
+        })
+        .await
+        .context("NEAR attestation deadline exceeded")?
+        .map_err(sdk_error)?;
         // Require the SDK's verified match with the actual TLS evidence peer.
         ensure!(
             matches!(
@@ -131,7 +142,7 @@ impl InferenceBackend {
             !attestation.models.is_empty(),
             "NEAR model attestation required"
         );
-        // The pinned SDK applies its default TCB policy (UpToDate or OutOfDate).
+        // The SDK enforces the explicit status policy for every candidate.
         // Preserve its verified status/advisories in the completion evidence.
         for evidence in std::iter::once(&attestation.gateway.evidence)
             .chain(attestation.models.iter().map(|model| &model.evidence))
@@ -150,6 +161,12 @@ impl InferenceBackend {
                     .all(|model| model.evidence.deployment_provenance
                         == DeploymentProvenanceStatus::Verified),
             "NEAR software provenance required"
+        );
+        ensure!(
+            attestation.models.iter().all(
+                |model| model.gpu_evidence == nearai_inference_sdk::GpuEvidenceStatus::Verified
+            ),
+            "NEAR GPU verification required"
         );
         // NEAR replicas may share a model key. The SDK verifies every candidate,
         // pins the selected key for E2EE and verifies the response's signer.
@@ -193,7 +210,7 @@ impl InferenceBackend {
             let _permit = permit;
             let result = verified_response(&client, &id).await?;
             matches_preflight(&attestation, &result)?;
-            let verified = VerifiedInference::new(&origin, model, &attestation, &result);
+            let verified = VerifiedInference::new(&origin, model, &attestation, &result)?;
             completed
                 .set(verified)
                 .map_err(|_| anyhow::anyhow!("duplicate completion proof"))
@@ -215,11 +232,20 @@ impl InferenceBackend {
             .try_acquire_owned()
             .context("inference transport busy")?;
         let (response, attestation, _, client) = self.send(body, false).await?;
-        let bytes = tokio::time::timeout(self.timeout, response.bytes())
+        let mut bytes = Vec::new();
+        let mut body = response.body;
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        while let Some(chunk) = tokio::time::timeout_at(deadline, body.next())
             .await
             .context("NEAR response deadline exceeded")?
-            .map_err(sdk_error)?;
-        ensure!(bytes.len() <= 1024 * 1024, "vision response exceeds limit");
+        {
+            let chunk = chunk.map_err(sdk_error)?;
+            ensure!(
+                bytes.len() + chunk.len() <= 1024 * 1024,
+                "vision response exceeds limit"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
         let value: Value = serde_json::from_slice(&bytes)?;
         let id = value["id"]
             .as_str()
@@ -253,26 +279,25 @@ fn request_body(body: &[u8], streaming: bool) -> Result<Value> {
     Ok(value)
 }
 
-fn signer_identity(signer: &SigningIdentity) -> (String, String) {
-    let address = signer.signing_address.to_ascii_lowercase();
-    (
-        signer.signing_algo.to_string(),
-        address.strip_prefix("0x").unwrap_or(&address).to_owned(),
-    )
-}
-
 fn matches_preflight(
     preflight: &AttestationVerificationResult,
     result: &VerifiedCompletionResult,
 ) -> Result<()> {
-    let matches = match &result.attestation {
-        VerifiedCompletionAttestation::Gateway(gateway) => gateway == &preflight.gateway,
-        VerifiedCompletionAttestation::Model(model) => {
-            preflight.models.contains(model)
-                && signer_identity(&model.evidence.signer)
-                    == signer_identity(&result.signature.signer)
+    let matches = match result.signature_kind() {
+        CompletionSignatureKind::Gateway => {
+            matches!(
+                &result.attestation,
+                VerifiedCompletionAttestation::Gateway(gateway) if gateway == &preflight.gateway
+            ) && result.attestations.is_empty()
         }
-        VerifiedCompletionAttestation::Direct(_) => false,
+        CompletionSignatureKind::ProviderTee => {
+            let expected = nearai_inference_sdk::find_model_attestations_for_signature(
+                &preflight.models,
+                &result.signature,
+            )
+            .context("completion signer missing from preflight")?;
+            !expected.is_empty() && expected.into_iter().eq(&result.attestations)
+        }
     };
     ensure!(
         matches,
@@ -471,10 +496,18 @@ mod tests {
         let options = client_options("https://cloud-api.near.ai/v1", "test".into()).unwrap();
         assert!(options.e2ee && options.gateway_verification.include_spki_fingerprint);
         assert!(options.gateway_verification.deployment.is_some());
-        assert!(options.model_verification.deployment.is_some());
-        assert!(options.gateway_verification.policy.is_none());
+        assert!(options.deployment_policy.is_some());
+        assert_eq!(
+            options
+                .gateway_verification
+                .policy
+                .unwrap()
+                .accepted_tcb_statuses
+                .unwrap(),
+            ACCEPTED_TCB
+        );
         let model = options.model_verification.policy.unwrap();
-        assert!(model.accepted_tcb_statuses.is_none());
+        assert_eq!(model.accepted_tcb_statuses.unwrap(), ACCEPTED_TCB);
         assert_eq!(model.gpu_evidence, GpuEvidenceRequirement::Required);
         assert!(
             request_body(

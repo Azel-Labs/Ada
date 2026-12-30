@@ -1,6 +1,6 @@
 [package]
 name = "ada-proxy"
-version = "0.2.7"
+version = "0.2.8"
 edition = "2024"
 rust-version = "1.94.1"
 description = "Attested confidential gateway for Ada"
@@ -41,11 +41,11 @@ uuid = { version = "1", features = ["v4", "serde"] }
 axum = { version = "0.8.9", features = ["http2", "json", "macros", "ws"] }
 aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway.git", rev = "a991c08553cbd0638199abfd6eace9c83ee0a891" }
 # Pin the integrated client API, including encrypted streaming and exact-byte receipts.
-nearai-inference-sdk = { git = "https://github.com/nearai/inference-sdk.git", rev = "14b29f67b63b97bf63678296e095ddfcc8f5ba74" }
+nearai-inference-sdk = { git = "https://github.com/nearai/inference-sdk.git", rev = "c78fad86a4a6bc222518041f7b772f7d36891f2a" }
 # The upstream SDK enables native TLS; build OpenSSL into the binary.
 openssl = { version = "0.10", features = ["vendored"] }
 # The local attester only parses reports; provider verification belongs to the SDK.
-dcap-qvl = "=0.3.12"
+dcap-qvl = "=0.7.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-acme = { version = "=0.15.4", default-features = false, features = ["ring", "webpki-roots"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }

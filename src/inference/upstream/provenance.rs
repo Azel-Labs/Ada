@@ -1,4 +1,4 @@
-//! Authenticate the required gateway or model-launcher image against its NEAR publisher.
+//! Authenticate the required gateway or model entrypoint image against its NEAR publisher.
 //! Provider releases may change; repository/workflow/issuer policy may not.
 use async_trait::async_trait;
 use nearai_inference_sdk::{
@@ -30,8 +30,21 @@ pub(super) fn policy_digest() -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(POLICY.as_bytes())))
 }
 
+pub(super) struct ModelPublisher;
+
+#[async_trait]
+impl nearai_inference_sdk::DeploymentPolicy for ModelPublisher {
+    async fn verify(
+        &self,
+        model: &str,
+        deployment: &MeasuredDeployment,
+    ) -> Result<(), VerificationError> {
+        ApprovedDeployment::model(model)?.verify(deployment).await
+    }
+}
+
 pub(super) struct ApprovedDeployment {
-    required_image: &'static str,
+    pub(super) required_image: &'static str,
 }
 
 impl ApprovedDeployment {
@@ -41,10 +54,14 @@ impl ApprovedDeployment {
         }
     }
 
-    pub(super) const fn model() -> Self {
-        Self {
-            required_image: MODEL,
-        }
+    pub(super) fn model(model: &str) -> Result<Self, VerificationError> {
+        use crate::inference::{DEEPSEEK_MODEL, GLM_MODEL, KIMI_MODEL};
+        let required_image = match model {
+            GLM_MODEL => MODEL,
+            KIMI_MODEL | DEEPSEEK_MODEL => "nearaidev/vllm-proxy-rs",
+            _ => return Err(rejection()),
+        };
+        Ok(Self { required_image })
     }
 
     // The SDK has already authenticated the original app_compose bytes. Parsing
@@ -219,6 +236,7 @@ mod tests {
         MeasuredDeployment {
             app_compose: serde_json::json!({"docker_compose_file":compose}).to_string(),
             runtime_measurements: Default::default(),
+            compose_manager: None,
         }
     }
 
@@ -239,7 +257,10 @@ mod tests {
                     gateway_commits.insert(verified.commit);
                     ApprovedDeployment::gateway()
                 }
-                MODEL => ApprovedDeployment::model(),
+                MODEL => ApprovedDeployment::model(crate::inference::GLM_MODEL).unwrap(),
+                "nearaidev/vllm-proxy-rs" => {
+                    ApprovedDeployment::model(crate::inference::KIMI_MODEL).unwrap()
+                }
                 _ => continue,
             };
             let compose = format!(
@@ -258,6 +279,25 @@ mod tests {
             2,
             "different signed source commits must pass"
         );
+    }
+
+    #[test]
+    fn model_entrypoints_are_not_interchangeable() {
+        use crate::inference::{DEEPSEEK_MODEL, GLM_MODEL, KIMI_MODEL};
+        for id in [GLM_MODEL, KIMI_MODEL, DEEPSEEK_MODEL] {
+            let verifier = ApprovedDeployment::model(id).unwrap();
+            for image in [MODEL, "nearaidev/vllm-proxy-rs"] {
+                let deployment = measured(&format!(
+                    "services:\n  app:\n    image: {image}@sha256:{}",
+                    "a".repeat(64)
+                ));
+                assert_eq!(
+                    verifier.check_images(&deployment.app_compose).is_ok(),
+                    (id == GLM_MODEL) == (image == MODEL)
+                );
+            }
+        }
+        assert!(ApprovedDeployment::model("unknown").is_err());
     }
 
     #[test]
@@ -312,7 +352,8 @@ mod tests {
         );
         // An approved gateway build is not an approved model deployment.
         assert!(
-            ApprovedDeployment::model()
+            ApprovedDeployment::model(crate::inference::GLM_MODEL)
+                .unwrap()
                 .check_images(&measured(&accepted).app_compose)
                 .is_err()
         );

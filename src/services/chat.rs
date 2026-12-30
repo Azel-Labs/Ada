@@ -2,7 +2,7 @@
 use super::inference::Service;
 use crate::{
     inference::{
-        GLM_MODEL, KIMI_MODEL,
+        DEEPSEEK_MODEL, GLM_MODEL, KIMI_MODEL,
         config::Config,
         error::ApiError,
         rate_limit::InferenceRequestRateLimiter,
@@ -80,10 +80,11 @@ impl ChatService {
     ) -> Result<&'static str, ApiError> {
         match requested.map(str::trim).unwrap_or_default() {
             "" | GLM_MODEL => Ok(GLM_MODEL),
+            DEEPSEEK_MODEL => Ok(DEEPSEEK_MODEL),
             KIMI_MODEL if plan.is_pro() => Ok(KIMI_MODEL),
             KIMI_MODEL => Ok(GLM_MODEL),
             _ => Err(ApiError::BadRequest(format!(
-                "model must be '{GLM_MODEL}' or '{KIMI_MODEL}'"
+                "model must be '{GLM_MODEL}', '{DEEPSEEK_MODEL}' or '{KIMI_MODEL}'"
             ))),
         }
     }
@@ -130,6 +131,19 @@ pub(crate) fn normalize_title(value: &str) -> Result<String, ApiError> {
 mod tests {
     use super::*;
     use crate::inference::request::ChatRequest;
+
+    #[test]
+    fn deepseek_and_glm_are_available_on_both_plans_and_k3_is_retired() {
+        for plan in [UsagePlan::Free, UsagePlan::Pro] {
+            for id in [GLM_MODEL, DEEPSEEK_MODEL] {
+                assert_eq!(ChatService::resolve_model(Some(id), plan).unwrap(), id);
+            }
+            assert!(matches!(
+                ChatService::resolve_model(Some("moonshotai/kimi-k3"), plan),
+                Err(ApiError::BadRequest(_))
+            ));
+        }
+    }
 
     #[test]
     fn kimi_access_is_pro_only_for_every_reasoning_effort() {

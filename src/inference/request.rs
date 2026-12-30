@@ -271,7 +271,11 @@ mod tests {
 
     #[test]
     fn reasoning_effort_is_forwarded_with_max_restricted_to_pro() {
-        for model in [crate::inference::GLM_MODEL, crate::inference::KIMI_MODEL] {
+        for model in [
+            crate::inference::GLM_MODEL,
+            crate::inference::KIMI_MODEL,
+            crate::inference::DEEPSEEK_MODEL,
+        ] {
             for effort in ["low", "high", "max"] {
                 let request: ChatRequest = serde_json::from_value(json!({
                     "request_id":Uuid::nil(), "messages":[], "model":model,

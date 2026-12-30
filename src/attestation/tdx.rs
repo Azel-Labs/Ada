@@ -1,7 +1,10 @@
 //! Direct Linux TSM evidence collection; acceptance belongs to the client.
 use anyhow::{Context, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use dcap_qvl::quote::Quote;
+use dcap_qvl::{
+    collateral::{CollateralClient, INTEL_PCS_URL},
+    quote::Quote,
+};
 use evidence_sha2::{Digest, Sha256, Sha384};
 use serde_json::{Value, json};
 use std::{
@@ -96,7 +99,9 @@ impl Attester {
         // Use Intel PCS explicitly; never use the library's default PCCS.
         // These remain untrusted public inputs. The client performs DCAP
         // verification with its own Intel roots, clock and acceptance policy.
-        let collateral = dcap_qvl::collateral::get_collateral_from_pcs(raw).await?;
+        let collateral = CollateralClient::with_default_http(INTEL_PCS_URL)?
+            .fetch(raw)
+            .await?;
         let mut expires_at = now + 3600;
         for document in [&collateral.tcb_info, &collateral.qe_identity] {
             let value: Value = serde_json::from_str(document)?;

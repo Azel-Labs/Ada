@@ -101,7 +101,7 @@ impl AttestedSession {
                 "reason":"Every verified gateway and model quote reports UpToDate"})
         } else {
             json!({"status":"unknown", "source":"verifier_derived",
-                "reason":"UpToDate is not asserted: a verified quote reports OutOfDate, accepted by the NEAR SDK default policy; actual statuses and advisories are included in evidence"})
+                "reason":"UpToDate is not asserted: a verified quote reports OutOfDate, accepted by the Ada inference policy; actual statuses and advisories are included in evidence"})
         };
         let value = json!({
             "api_version":"aci/1", "upstream_name":"nearai",
@@ -113,11 +113,11 @@ impl AttestedSession {
             }],
             "claims":{
                 "tee_attested":{"status":"asserted", "source":"verifier_derived",
-                    "reason":"NEAR SDK verified gateway/model TDX evidence, nonce, measured deployment and key binding"},
+                    "reason":"NEAR SDK verified gateway and model hardware evidence, nonce, measured deployment and key binding"},
                 "gpu_attested":{"status":"asserted", "source":"verifier_derived", "reason":"Required NVIDIA evidence verified by NEAR SDK"},
                 "tcb_up_to_date":tcb,
                 "measured_image_provenance":{"status":"asserted", "source":"verifier_derived",
-                    "reason":"The required measured gateway and model-launcher images matched trusted NEAR publisher/workflow identities and SDK-verified Sigstore build provenance; supporting and later-loaded images are not covered"},
+                    "reason":"The required measured gateway and model entrypoint images matched trusted NEAR publisher/workflow identities and SDK-verified Sigstore build provenance; supporting and later-loaded images are not covered"},
                 "os_known_good":unknown, "serving_software_known_good":unknown,
                 "model_weights_provenance":unknown
             },
