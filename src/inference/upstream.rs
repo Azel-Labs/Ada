@@ -118,15 +118,10 @@ impl InferenceBackend {
         // Nonces are generated after this point. Bound their age at dispatch
         // with a monotonic clock, rather than a timestamp supplied by the peer.
         let preflight_started = Instant::now();
-        // Retry transient collateral retrieval once, only before sending user data.
-        let attestation = tokio::time::timeout(PREFLIGHT_TIMEOUT, async {
-            match client.verify(&model).await {
-                Err(InferenceError::Verification(
-                    nearai_inference_sdk::VerificationError::QuoteCollateralUnavailable,
-                )) => client.verify(&model).await,
-                result => result,
-            }
-        })
+        let attestation = tokio::time::timeout(
+            PREFLIGHT_TIMEOUT,
+            verify_with_backoff(|| client.verify(&model), &[2, 8, 20]),
+        )
         .await
         .context("NEAR attestation deadline exceeded")?
         .map_err(sdk_error)?;
@@ -255,6 +250,24 @@ impl InferenceBackend {
         matches_preflight(&attestation, &result)?;
         Ok(value)
     }
+}
+
+// A burst across different AMD hosts can exhaust the certificate service's
+// rate limit. Retry only missing collateral, never a rejected quote or a
+// dispatched inference. The caller bounds all attempts with one deadline.
+async fn verify_with_backoff<T, F: Future<Output = Result<T, InferenceError>>>(
+    mut verify: impl FnMut() -> F,
+    delays_secs: &[u64],
+) -> Result<T, InferenceError> {
+    for delay in delays_secs {
+        match verify().await {
+            Err(InferenceError::Verification(
+                nearai_inference_sdk::VerificationError::QuoteCollateralUnavailable,
+            )) => tokio::time::sleep(Duration::from_secs(*delay)).await,
+            result => return result,
+        }
+    }
+    verify().await
 }
 
 fn request_body(body: &[u8], streaming: bool) -> Result<Value> {
@@ -419,6 +432,34 @@ mod tests {
 
     const CHUNK: &[u8] = b"data: {\"id\":\"chat-1\",\"choices\":[]}\n\n";
     const DONE: &[u8] = b"data: [DONE]\n\n";
+
+    #[tokio::test]
+    async fn only_missing_collateral_can_retry_within_budget() {
+        use nearai_inference_sdk::VerificationError::{
+            QuoteCollateralUnavailable, QuoteVerificationFailed,
+        };
+        let missing = || Err::<(), _>(InferenceError::Verification(QuoteCollateralUnavailable));
+        let mut results = [missing(), missing(), Ok(())].into_iter();
+        verify_with_backoff(|| std::future::ready(results.next().unwrap()), &[0, 0])
+            .await
+            .unwrap();
+        let mut results = [missing(), missing(), Ok(())].into_iter();
+        assert!(
+            verify_with_backoff(|| std::future::ready(results.next().unwrap()), &[0])
+                .await
+                .is_err()
+        );
+        let invalid = Err::<(), _>(InferenceError::Verification(QuoteVerificationFailed {
+            reason: "invalid_quote",
+        }));
+        let mut results = [invalid, Ok(())].into_iter();
+        assert!(
+            verify_with_backoff(|| std::future::ready(results.next().unwrap()), &[0])
+                .await
+                .is_err()
+        );
+        assert_eq!(results.len(), 1);
+    }
 
     #[tokio::test]
     async fn terminal_marker_waits_for_sdk_eof_and_signature() {
