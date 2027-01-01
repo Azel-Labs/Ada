@@ -1,4 +1,3 @@
-//! Public, untrusted policy delivery. Acceptance is exclusively client-side.
 use axum::{
     body::Body,
     http::{HeaderValue, Response, StatusCode},

@@ -1,5 +1,5 @@
 //! Streaming deltas are data only. No handler is invoked while assembling them.
-use super::{Call, MAX_BATCH, Protocol, SEARCH};
+use super::{Call, FETCH, MAX_BATCH, Protocol, SEARCH, context};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -97,6 +97,10 @@ impl Protocol {
                 "name":SEARCH,"description":"Search the public web with Brave for current information. Use minimal public keywords only. Never include secrets, private identifiers or document contents.",
                 "parameters":{"type":"object","properties":{"query":{"type":"string","description":"Public search terms"}},"required":["query"],"additionalProperties":false}
             }}));
+            tools.push(json!({"type":"function","function":{
+                "name":FETCH,"description":"Read public webpages as Markdown. Use exact URLs supplied by the user or returned by web_search. Select only pages needed to answer the question. Never include secrets, private links or credentials.",
+                "parameters":{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":context::MAX_URLS}},"required":["urls"],"additionalProperties":false}
+            }}));
         }
         tools
     }
@@ -161,7 +165,11 @@ impl Assembly {
                     }
                 }
                 append(&mut f.name, &c["function"]["name"], 64)?;
-                append(&mut f.arguments, &c["function"]["arguments"], 16_384)?;
+                append(
+                    &mut f.arguments,
+                    &c["function"]["arguments"],
+                    context::MAX_URLS * (context::MAX_URL_BYTES + 16),
+                )?;
             }
         }
         if !choice["finish_reason"].is_null() {
@@ -188,6 +196,10 @@ impl Assembly {
                     && ids.insert(f.id.clone()),
                 "invalid call sequence"
             );
+            ensure!(
+                f.name == FETCH || f.arguments.len() <= 16_384,
+                "oversize arguments"
+            );
             let args: Value = serde_json::from_str(&f.arguments)?;
             if f.name == SEARCH {
                 let query = args["query"].as_str().context("missing query")?;
@@ -199,6 +211,8 @@ impl Assembly {
                         && !query.chars().any(char::is_control),
                     "invalid web search"
                 );
+            } else if f.name == FETCH {
+                ensure!(web && context::valid_arguments(&args), "invalid page fetch");
             } else {
                 ensure!(
                     protocol

@@ -1,7 +1,7 @@
 //! Host, address and image-format restrictions for outbound favicon requests.
 use std::net::IpAddr;
 
-pub(super) fn normalize_host(raw: &str) -> Option<String> {
+pub(crate) fn normalize_host(raw: &str) -> Option<String> {
     let host = raw.trim().trim_end_matches('.').to_ascii_lowercase();
     let valid = !host.is_empty()
         && host.len() <= 253

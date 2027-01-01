@@ -32,7 +32,11 @@ fn assemble(calls: &[Value]) -> Assembly {
 #[tokio::test]
 async fn mixed_batch_keeps_model_order_and_binds_the_original_request() {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let rt = Runtime::new(Some(&SecretString::from("fixture"))).unwrap();
+    let rt = Runtime::new(
+        Some(&SecretString::from("fixture")),
+        Some(&SecretString::from("context-fixture")),
+    )
+    .unwrap();
     let mut base = base();
     let mut request: ChatRequest = serde_json::from_value(base.clone()).unwrap();
     let mut first = body();
@@ -101,7 +105,7 @@ async fn mixed_batch_keeps_model_order_and_binds_the_original_request() {
 
 #[tokio::test]
 async fn disabled_brave_and_invalid_definitions_fail_before_inference() {
-    let rt = Runtime::new(None).unwrap();
+    let rt = Runtime::new(None, None).unwrap();
     let mut v = base();
     let attempt = |v: &Value| {
         rt.begin(
@@ -179,7 +183,11 @@ fn unused_tickets_expire_and_replays_remain_blocked() {
 #[tokio::test]
 async fn server_only_round_auto_resumes_with_no_client_results() {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let rt = Runtime::new(Some(&SecretString::from("fixture"))).unwrap();
+    let rt = Runtime::new(
+        Some(&SecretString::from("fixture")),
+        Some(&SecretString::from("context-fixture")),
+    )
+    .unwrap();
     let mut v = base();
     v["tool_protocol"]["tools"] = json!([]);
     let request: ChatRequest = serde_json::from_value(v.clone()).unwrap();
@@ -192,10 +200,7 @@ async fn server_only_round_auto_resumes_with_no_client_results() {
     )
     .unwrap();
     state
-        .record_search(
-            result_message("source", &json!({"results":[{"title":"Site"}]})),
-            true,
-        )
+        .record_web(calls[0].result(Some(vec![]), &json!({"results":[{"title":"Site"}]})))
         .unwrap();
     let next = rt.pause("alice", request.request_id, state, calls).unwrap();
     assert_eq!(next["calls"], json!([]));
@@ -227,5 +232,133 @@ fn expired_turns_cannot_start_new_searches() {
             16
         )
         .is_err()
+    );
+}
+
+#[tokio::test]
+async fn web_tools_require_both_keys_and_web_opt_in() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let key = SecretString::from("fixture");
+    let input: ChatRequest = serde_json::from_value(base()).unwrap();
+    for keys in [(Some(&key), None), (None, Some(&key)), (None, None)] {
+        let rt = Runtime::new(keys.0, keys.1).unwrap();
+        assert!(matches!(
+            rt.begin("a", &input, &mut body()),
+            Err(ApiError::Unavailable)
+        ));
+    }
+    let rt = Runtime::new(Some(&key), Some(&key)).unwrap();
+    let mut request = body();
+    rt.begin("a", &input, &mut request).unwrap();
+    let functions = &request["tools"];
+    assert_eq!(functions[1]["function"]["name"], SEARCH);
+    assert_eq!(functions[2]["function"]["name"], FETCH);
+    assert_eq!(
+        functions[2]["function"]["parameters"]["properties"]["urls"]["maxItems"],
+        20
+    );
+    let mut off = input;
+    off.web_search = false;
+    rt.begin("b", &off, &mut request).unwrap();
+    assert_eq!(request["tools"].as_array().unwrap().len(), 1);
+    let args = json!({"urls":["https://example.org/"]});
+    assert!(
+        Runtime::prepare(
+            &mut Round::default(),
+            &off,
+            assemble(&[fragment(0, "f", FETCH, &args.to_string())]),
+            1
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn page_call_validates_limits_and_uses_only_user_links_or_prior_search_results() {
+    let mut data = base();
+    data["messages"][0]["content"] =
+        json!("Read [the article](https://example.org/article) and https://example.net/");
+    let input = serde_json::from_value(data).unwrap();
+    let make = |args: &Value| assemble(&[fragment(0, "f", FETCH, &args.to_string())]);
+    for args in [
+        json!({"urls":[]}),
+        json!({"urls":[null]}),
+        json!({"urls":"https://example.org"}),
+        json!({"urls":["https://example.org"],"headers":{}}),
+        json!({"urls":vec!["https://example.org";21]}),
+    ] {
+        assert!(Runtime::prepare(&mut Round::default(), &input, make(&args), 1).is_err());
+    }
+    let mut state = Round::default();
+    let args = json!({"urls":vec!["https://example.org/article";20]});
+    let calls = Runtime::prepare(&mut state, &input, make(&args), 1).unwrap();
+    assert!(calls[0].server());
+    assert_eq!(
+        context::targets(&calls[0].arguments, &state.allowed_urls),
+        vec!["https://example.org/article"]
+    );
+    assert!(state.allowed_urls.contains("https://example.net/"));
+}
+
+#[tokio::test]
+async fn search_then_fetch_preserves_private_markdown_only_in_bound_continuation() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let key = SecretString::from("fixture");
+    let rt = Runtime::new(Some(&key), Some(&key)).unwrap();
+    let mut data = base();
+    let input: ChatRequest = serde_json::from_value(data.clone()).unwrap();
+    let mut state = rt.begin("a", &input, &mut body()).unwrap().unwrap();
+    let search = Runtime::prepare(
+        &mut state,
+        &input,
+        assemble(&[fragment(0, "s", SEARCH, r#"{"query":"Rome"}"#)]),
+        1,
+    )
+    .unwrap();
+    let url = "https://example.org/rome";
+    let link = json!({"url":url,"title":"Rome"});
+    let result = search[0].result(Some(vec![link.clone()]), &json!({"results":[link]}));
+    assert_eq!(result.search_charge(), 1);
+    state.record_web(result).unwrap();
+    let next = rt.pause("a", input.request_id, state, search).unwrap();
+    data["tool_protocol"]["resume"] = json!({"token":next["token"],"results":[]});
+    let input: ChatRequest = serde_json::from_value(data.clone()).unwrap();
+    let mut state = rt.begin("a", &input, &mut body()).unwrap().unwrap();
+    let args = json!({"urls":[url,"https://other.example/"]});
+    let calls = Runtime::prepare(
+        &mut state,
+        &input,
+        assemble(&[fragment(0, "f", FETCH, &args.to_string())]),
+        1,
+    )
+    .unwrap();
+    assert_eq!(
+        context::targets(&calls[0].arguments, &state.allowed_urls),
+        vec![url]
+    );
+    assert_eq!(
+        calls[0].progress(),
+        json!({"id":"f","name":"page_fetch","status":"running"})
+    );
+    let page = context::parse(url,&json!({"markdown":{"success":true,"data":"# Private fixture"},"metadata":{"title":"Rome"}})).unwrap();
+    let result = calls[0].pages(vec![page], 1000);
+    assert_eq!(result.search_charge(), 0);
+    let activity = state.record_web(result).unwrap();
+    assert_eq!(
+        activity,
+        json!({"id":"f","name":FETCH,"status":"completed","sources":[link]})
+    );
+    let next = rt.pause("a", input.request_id, state, calls).unwrap();
+    assert_eq!(next["calls"], json!([]));
+    assert!(!next.to_string().contains("Private fixture"));
+    data["tool_protocol"]["resume"] = json!({"token":next["token"],"results":[]});
+    let mut forwarded = body();
+    let input = serde_json::from_value(data).unwrap();
+    rt.begin("a", &input, &mut forwarded).unwrap();
+    assert!(
+        forwarded["messages"][5]["content"]
+            .as_str()
+            .unwrap()
+            .contains("# Private fixture")
     );
 }

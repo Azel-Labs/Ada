@@ -148,11 +148,11 @@ async fn chat(
                 yield sse("tool", call.progress())?;
             }
             {
-                let searches = service.tools.dispatch(&calls);
-                futures_util::pin_mut!(searches);
-                while let Some((activity, output, charged)) = searches.next().await {
-                    charge.usage.web_search_calls += i64::from(charged);
-                    active.record_search(output, charged).map_err(|_| std::io::Error::other("invalid tool result"))?;
+                let results = service.tools.dispatch(&calls, &active);
+                futures_util::pin_mut!(results);
+                while let Some(result) = results.next().await {
+                    charge.usage.web_search_calls += result.search_charge();
+                    let activity = active.record_web(result).map_err(|_| std::io::Error::other("invalid tool result"))?;
                     yield sse("tool", activity)?;
                 }
             }

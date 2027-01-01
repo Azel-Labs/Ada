@@ -45,7 +45,10 @@ impl ChatService {
     pub fn new(identity: Arc<Service>, config: Config, db: PgPool) -> anyhow::Result<Self> {
         let usage = UsageDispatcher::start(&config.usage_queue)?;
         Ok(Self {
-            tools: crate::inference::tools::Runtime::new(config.brave_search_api_key.as_ref())?,
+            tools: crate::inference::tools::Runtime::new(
+                config.brave_search_api_key.as_ref(),
+                config.context_dev_api_key.as_ref(),
+            )?,
             identity,
             db,
             slots: Arc::new(Semaphore::new(config.max_concurrency)),

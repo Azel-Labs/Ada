@@ -88,7 +88,9 @@ impl ChatRequest {
         body["reasoning_effort"] =
             serde_json::to_value(self.reasoning_effort).map_err(|_| ApiError::Unavailable)?;
         if self.web_search && self.tool_protocol.is_none() {
-            body["tools"] = serde_json::json!([{ "type": "web_context_search" }]);
+            return Err(ApiError::BadRequest(
+                "Web Search requires tool_protocol".into(),
+            ));
         }
         Ok(())
     }
@@ -241,13 +243,12 @@ mod tests {
                 if enabled && plan == UsagePlan::Free {
                     assert!(matches!(result, Err(ApiError::Forbidden)));
                     assert!(body.get("tools").is_none());
+                } else if enabled {
+                    assert!(matches!(result, Err(ApiError::BadRequest(_))));
+                    assert!(body.get("tools").is_none());
                 } else {
                     result.unwrap();
-                    if enabled {
-                        assert_eq!(body["tools"], json!([{"type":"web_context_search"}]));
-                    } else {
-                        assert!(body.get("tools").is_none());
-                    }
+                    assert!(body.get("tools").is_none());
                 }
             }
         }

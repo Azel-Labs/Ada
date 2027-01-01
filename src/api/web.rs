@@ -14,7 +14,7 @@ use tokio::{net::lookup_host, sync::Semaphore, time::timeout};
 
 use crate::{api::error::ApiError, auth::User};
 
-mod policy;
+pub(crate) mod policy;
 
 const MAX_HOSTS: usize = 64;
 const MAX_ICON_BYTES: usize = 64 * 1024;

@@ -14,3 +14,5 @@ __pycache__/
 *.pyc
 /dist/
 /gha-creds-*.json
+scripts/prepare-config-disk.py
+tests/test_config_disk.py
